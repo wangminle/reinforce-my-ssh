@@ -54,16 +54,17 @@ class TestFollowupRegressions(unittest.TestCase):
     def test_unreadable_keys_are_unknown_not_empty_keys(self):
         for unreadable in (True, False):
             system = g.make_stub(g.STAGE0)
-            original = system.read
-            def read(path):
+            original = system.read_bounded
+            def read_bounded(path, limit=g.STAGE0.KEY_FILE_LIMIT):
                 if path.endswith("authorized_keys"):
                     if unreadable:
                         raise g.STAGE0.EvidenceError("permission denied")
-                    return "# no keys\n"
-                return original(path)
-            system.read = read
+                    return "# no keys\n", {"size": 11}
+                return original(path, limit)
+            system.read_bounded = read_bounded
             options = g.STAGE0.parse_args(["--user", "fenix"])
-            facts = g.STAGE0.collect(system, options)
+            with patch.object(g.STAGE0, "is_root", return_value=True):
+                facts = g.STAGE0.collect(system, options)
             items, _, _ = g.STAGE0.assess(facts, options)
             result = next(x for x in items if x["item"] == "sudo 账户与公钥")
             self.assertEqual(result["status"], "unknown" if unreadable else "fail")
@@ -173,7 +174,7 @@ class TestFollowupRegressions(unittest.TestCase):
             backup = root / "backup space's"
             backup.mkdir()
             filesystem = root / "system"
-            for name in ("sshd_config.d", "ssh.socket.d", "nftables.d", "ufw", "ssh-allowlist.service.d"):
+            for name in ("sshd_config.d", "ssh.socket.d", "nftables.d", "ufw", "ssh-allowlist.service.d", "ssh-host-keys"):
                 (backup / name).mkdir()
             for name, content in {"sshd_config": "Port 22\n", "units.txt": "fixture",
                                   "backup-complete": "complete\n", "ssh.socket.active": "active\n",

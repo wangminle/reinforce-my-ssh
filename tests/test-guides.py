@@ -16,12 +16,29 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 guide_support = importlib.import_module("guide-support")  # 连字符文件名：按模块名导入
+key_fixtures = importlib.import_module("key-fixtures")
 ROOT = guide_support.ROOT
 StubSystem = guide_support.StubSystem
 bind_stub = guide_support.bind_stub
 load_script = guide_support.load_script
 packet_nft = guide_support.packet_nft
 script_source = guide_support.script_source
+TEST_KEYS = key_fixtures.TEST_KEYS
+FINGERPRINTS = key_fixtures.FINGERPRINTS
+
+# 真实 `sshd -T` 总会列出全部指令；夹具默认补齐达标的一组算法指令，让用例只暴露它关注的差异。
+DUMP_DEFAULTS = {
+    "strictmodes": "yes", "loglevel": "INFO", "requiredrsasize": "2048",
+    "kexalgorithms": "sntrup761x25519-sha512@openssh.com,curve25519-sha256,diffie-hellman-group-exchange-sha256",
+    "ciphers": "chacha20-poly1305@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr,aes128-gcm@openssh.com,aes256-gcm@openssh.com",
+    "macs": "hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com",
+    "pubkeyacceptedalgorithms": "ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256",
+    "casignaturealgorithms": "ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256",
+    "hostkeyalgorithms": "ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256",
+}
+# auth 日志 `ssh2:` 之后的密钥类型短名（format_key）。
+SHORT_NAMES = {"ssh-ed25519": "ED25519", "ssh-rsa": "RSA", "ssh-dss": "DSA", "ecdsa-sha2-nistp256": "ECDSA",
+               "ecdsa-sha2-nistp384": "ECDSA", "ecdsa-sha2-nistp521": "ECDSA"}
 
 STAGE0 = load_script("stage0-check.sh")
 STAGE1 = load_script("stage1-port-key.sh")
@@ -36,7 +53,8 @@ def make_stub(module, *, session_port=22, session_source="203.0.113.9", journal_
               auth=None, allowlist_rules=None, ufw_active=False, ufw_text=None, legacy_pending=False,
               timer_active=False, btime=1000000000, hardening_mtime=None, sshd_config_valid=True,
               tailnet=False, tailnet_state="up", tailnet_flags=None, bind_address="0.0.0.0",
-              listener_process="sshd"):
+              listener_process="sshd", key="ed", journal_records=None, version="9.6p1", session_name="sshd",
+              listener=True, unprivileged=False, dump_defaults=True, host_key=True):
     system = bind_stub(module, StubSystem())
     listen_ports = sorted(set(listeners if listeners is not None else [session_port, 22]))
 
@@ -60,6 +78,7 @@ def make_stub(module, *, session_port=22, session_source="203.0.113.9", journal_
     else:
         system.can("systemctl show ssh.socket", "LoadState=not-found\nActiveState=inactive\nAccept=no\n")
     system.can("systemctl show", "LoadState=loaded\nActiveState=active\n")
+    system.can("systemctl show ssh.service -p MainPID --value", "%d\n" % guide_support.LISTENER_PID)
     system.can("systemctl is-active", "active\n")
     system.can("systemctl is-enabled", "enabled\n")
     system.can("systemctl cat", "ListenStream=22\n")
@@ -68,12 +87,27 @@ def make_stub(module, *, session_port=22, session_source="203.0.113.9", journal_
         system.can("id -u fenix", "1000\n")
         system.can("id -nG fenix", "fenix sudo\n")
         system.can("getent passwd fenix", "fenix:x:1000:1000::/home/fenix:/bin/bash\n")
-        system.set_read("/home/fenix/.ssh/authorized_keys", "ssh-ed25519 AAAATEST key fenix\n")
+        system.can("id -G fenix", "1000 27\n")
+        system.set_read("/home/fenix/.ssh/authorized_keys", TEST_KEYS[key] + " fenix\n")
+        system.touch_file("/home/fenix/.ssh/authorized_keys")
         system.set_stat("/home/fenix/.ssh/authorized_keys", 0o100600, 1000)
         system.set_stat("/home/fenix/.ssh", 0o40700, 1000)
         system.set_stat("/home/fenix", 0o40750, 1000)
+        system.set_stat("/home", 0o40755, 0)
+        system.set_stat("/", 0o40755, 0)
+        system.mtimes["/home/fenix/.ssh/authorized_keys"] = btime - 86400
+        system.set_stat("/etc", 0o40755, 0)
+        system.set_stat("/etc/ssh", 0o40755, 0)
     else:
         system.can("id -u fenix", "", returncode=1, stderr="no such user")
+    if host_key:
+        system.set_stat("/etc/ssh", 0o40755, 0)
+        system.touch_file("/etc/ssh/ssh_host_ed25519_key")
+        system.set_stat("/etc/ssh/ssh_host_ed25519_key", 0o100600, 0)
+        system.touch_file("/etc/ssh/ssh_host_ed25519_key.pub")
+        system.set_read("/etc/ssh/ssh_host_ed25519_key.pub", TEST_KEYS["ed"] + "\n")
+        system.mtimes["/etc/ssh/ssh_host_ed25519_key"] = btime - 86400
+        system.mtimes["/etc/ssh/ssh_host_ed25519_key.pub"] = btime - 86400
 
     if sshd_config_valid:
         system.can("sshd -t", "")
@@ -86,7 +120,9 @@ def make_stub(module, *, session_port=22, session_source="203.0.113.9", journal_
         "pubkeyauthentication": "yes", "authorizedkeysfile": ".ssh/authorized_keys",
         "port": str(session_port),
     }
-    system.can("sshd -T", "".join("%s %s\n" % (k, v) for k, v in auth.items()))
+    dump = dict(DUMP_DEFAULTS if dump_defaults else {})
+    dump.update(auth)
+    system.can("sshd -T", "".join("%s %s\n" % (k, v) for k, v in dump.items()))
 
     system.can("nft -j list ruleset", packet_nft(allowlist_rules or []))
     system.can("nft list tables", "table inet sshguard\n")
@@ -97,13 +133,29 @@ def make_stub(module, *, session_port=22, session_source="203.0.113.9", journal_
     else:
         system.can("ufw status verbose", "Status: inactive\n")
 
-    journal = ("Accepted %s for fenix from %s port 54321 ssh2\n" % (journal_method, session_source)) if journal_method else ""
-    system.can("journalctl", journal)
+    # journalctl -o json： Accepted 记录来自 monitor 进程，时间在会话进程启动之后。
+    label = SHORT_NAMES.get(TEST_KEYS[key].split()[0], "ED25519")
+    detail = label + " " + FINGERPRINTS[key][1] if journal_method == "publickey" else ""
+    records = journal_records if journal_records is not None else (
+        [(btime + 710, guide_support.MONITOR_PID,
+          guide_support.accepted_message(journal_method, session_source, detail))] if journal_method else [])
+    system.can("journalctl", guide_support.journal_json(records))
+    if version:
+        system.set_read("/var/lib/dpkg/status",
+                        "Package: openssh-server\nStatus: install ok installed\nPriority: optional\nSection: net\n"
+                        "Version: 1:%s-1\nArchitecture: all\n" % version)
 
     system.set_read("/proc/stat", "btime %d\n" % btime)
+    system.set_read("/proc/sys/kernel/random/boot_id", guide_support.BOOT_ID + "\n")
     system.set_read("/proc/", "SSH_CONNECTION=%s 54321 10.0.0.5 %d\x00" % (session_source, session_port))
-    system.set_read("/etc/ssh/sshd_config", "".join("Port %s\n" % p for p in disk_ports))
+    guide_support.install_session(system, btime, session_name=session_name, listener=listener,
+                                  unprivileged=unprivileged)
+    # 发行版默认主配置以 Include 载入 drop-in 目录；缺少该行时候选 drop-in 不会被 sshd 加载。
+    system.set_read("/etc/ssh/sshd_config",
+                    "Include /etc/ssh/sshd_config.d/*.conf\n" + "".join("Port %s\n" % p for p in disk_ports))
     system.set_read("/etc/ssh/sshd_config.d/10-newport.conf", "".join("Port %s\n" % p for p in disk_ports))
+    # 配置早于监听者启动（btime+600）：运行实例与磁盘配置一致。
+    system.mtimes["/etc/ssh/sshd_config"] = system.mtimes["/etc/ssh/sshd_config.d/10-newport.conf"] = btime - 86400
     system.touch_dir("/etc/ssh/sshd_config.d", ["10-newport.conf"] if disk_ports else [])
     system.touch_dir("/etc/systemd/system", ["reinforce-my-ssh-old.timer"] if timer_active else [])
     if disk_ports and socket_active:
@@ -120,6 +172,7 @@ def make_stub(module, *, session_port=22, session_source="203.0.113.9", journal_
     if backup:
         system.touch_dir("/var/backups/ssh-hardening", ["20261027-160000"])
         system.touch_dir("/var/backups/ssh-hardening/20261027-160000", ["sshd_config", "nft-ruleset.nft"])
+        system.touch_dir("/var/backups/ssh-hardening/20261027-160000/ssh-host-keys", [])
         for name in ("sshd_config", "units.txt", "backup-complete", "nft-ruleset.nft", "ufw-status.txt",
                      "sshd_config.d.absent", "ssh.socket.d.absent", "nftables.conf.absent",
                      "nftables.d.absent", "ufw.absent", "ssh.socket.active", "nftables.enabled",
@@ -324,7 +377,7 @@ class TestStage1Steps(unittest.TestCase):
         _, _, ctx, steps = self.steps(session_port=62207, listeners=[22, 62207], disk_ports=(22, 62207),
                                       backup=True, journal_method="password", extra=["--rescue-confirmed"])
         self.assertEqual(ctx["auth"], "password")
-        self.assertEqual(steps["4-verify-new"]["status"], "todo")
+        self.assertEqual(steps["4-verify-new"]["status"], "unknown")
         self.assertEqual(steps["5-close-old"]["blocked_by"], ["4-verify-new"])
 
     def test_old_port_none_marks_step_done(self):

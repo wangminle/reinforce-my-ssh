@@ -40,7 +40,7 @@
 
 | 信号 | 来源 |
 | --- | --- |
-| 会话事实（来源、端口、认证方式） | `SSH_CONNECTION`（含 sudo 后的祖先进程 environ 恢复）+ 本 boot journal 的四元组匹配 |
+| 会话事实（来源、端口、认证方式） | `SSH_CONNECTION`（含 sudo 后的祖先进程 environ 恢复）识别本地地址/端口；journal 日志不含本地端点，取证按本 boot 内的认证用户、对端地址与端口、认证进程归属于会话进程链（含 `sshd-auth`）及时间窗口匹配 Accepted/Partial 记录 |
 | 监听 | `ss -tlnpH` 的 sshd 归属 + `systemctl show ssh.socket -p Listen`（`(Stream)` 后缀解析） |
 | 持久化配置 | `/etc/ssh/sshd_config(.d)` 的 Port 指令、`ssh.socket.d` 的 ListenStream |
 | 有效认证策略 | `sshd -T -C user=...,addr=...` 上下文（Match 块单独警告，不自动解释） |
@@ -81,7 +81,7 @@
 
 ## 6. 输出约定
 
-安全证据补充（BUG-057～060）：nft 摘要保留链身份、hook、协议、地址族及条件是否可解释；只在同一有效 input 基链内按顺序证明某地址族的放行和默认拒绝，再核对 IPv4/IPv6 均成立。无法解释的条件、命名集合及链跳转保守保持未通过，不能退化为无条件规则；单族拒绝不得代替另一族。公网关闭判定共用该取证路径。单公钥目标只接受显式 `AuthenticationMethods publickey`，`any` 未核验其它认证机制，不作为等价证据。systemd 监听以 active `ssh.socket` 的 Listen 端点关联，避免误纳其它服务。账户/接入命令优先使用明确旧端口，其次当前 SSH 会话端口，否则使用声明的目标端口。
+安全证据补充（BUG-057～060）：nft 摘要保留链身份、hook、协议、地址族及条件是否可解释；只在同一有效 input 基链内按顺序证明某地址族的放行和默认拒绝，再核对 IPv4/IPv6 均成立。无法解释的条件、命名集合及链跳转保守保持未通过，不能退化为无条件规则；单族拒绝不得代替另一族。公网关闭判定共用该取证路径。无密码公钥目标接受显式 `AuthenticationMethods` 备选链，且每条链的必需因素均为 `publickey`（含 `publickey,publickey`）；`any` 与含密码、键盘交互或未评估机制的链不作为等价证据，stage2 保留当前合规多公钥组合。systemd 监听以 active `ssh.socket` 的 Listen 端点关联，避免误纳其它服务。账户/接入命令优先使用明确旧端口，其次当前 SSH 会话端口，否则使用声明的目标端口。
 
 文本模式面向人：stage1/stage2 默认显示完成数量和当前步骤的依据、执行、验证；当前操作中的保护检查不省略，实际阻断与 Match/旧版风险仍显示。加 `--verbose` 展开完整步骤清单（已完成/未完成/被门槛阻塞）、原因及手工撤销程序；该参数只控制显示，不改变判定或执行命令。stage0 保留现状审计输出。JSON 模式不受 `--verbose` 影响，始终保留完整步骤、门槛及恢复内容，面向智能体：
 
@@ -114,7 +114,7 @@
 
 ## 8. 分发与旧版处置
 
-部署只包含三个指导脚本 + Python 3；`legacy/` 与 `tests/` 不随部署分发。远端曾部署的旧版（OPS-015/016/019 记录了 md5）在本地 `legacy/` 与台账中保留取证；aliyun-1 的旧 `~/ssh-apply` 已按用户要求于 2026-10-27 整体删除（OPS-024），其他机器上遗留的旧目录不由上传器更新或删除。上传器位于本地忽略的 `working-scripts/`，不随克隆分发。本地上传器 `working-scripts/upload-ssh-guides-to-aliyun-1.sh` 与 `upload-ssh-guides-to-jdcloud-1.sh` 只把三个脚本上传到远端 `~/ssh-guides`，逐文件核对 md5 并分别验证远端 `--help`；上传不等于部署，实际执行仍需按机器逐个授权（台账 DEV-013）。
+部署只包含三个指导脚本 + Python 3；`legacy/` 与 `tests/` 不随部署分发。远端曾部署的旧版（OPS-015/016/019 记录了 md5）在本地 `legacy/` 与台账中保留取证；aliyun-1 的旧 `~/ssh-apply` 已按用户要求于 2026-10-27 整体删除（OPS-024），其他机器上遗留的旧目录不由上传器更新或删除。上传器位于本地忽略的 `working-scripts/`，不随克隆分发。本地上传器 `working-scripts/upload-ssh-guides-to-aliyun-1.sh` 与 `upload-ssh-guides-to-jdcloud-1.sh` 只把三个脚本上传到远端 `~/ssh-guides`，严格校验 `REMOTE_DIR`，本地以 `sha256sum` 或 `shasum -a 256` 计算 SHA-256，上传后以单次远端 SSH 合并完成 `sha256sum` 预检、逐文件核对与三个 `--help` 自检；任一失败不得报告成功。`--dry-run` 不调用 SSH/SCP。上传不等于部署，实际执行仍需按机器逐个授权（台账 DEV-013、DEV-014）。
 
 ## 9. 验证范围与验收边界
 
@@ -164,3 +164,14 @@
 - **2026-11-17 复核补充（BUG-078～080）**：UFW 文本通过后仍核对可解释的额外 nft input 基链（无法解释的 iptables-nft jump 链在 UFW 路径视为透明，空 nft 仍保留 UFW pass）；三入口跟随 `sshd_config` 的 `Include`/`Include=`（含 glob）以免漏检 Match/Port；stage1 监听提示改为 `sudo ss -tlnp`，不再 `grep sshd`。
 - **2026-11-17 复核补充（BUG-081）**：附加 input 基链为 `policy drop` 且没有可解释的目标端口规则（完全无规则，或仅有 established/回环放行）时，判定必须为 `fail`，不能因没有可解释规则退化为 `unknown` 而在 UFW 路径放行；默认放行且与目标端口无关的链仍为 `unknown`，不构成拦截证据。
 - **验证**：`python3 tests/run-tests.py` 247 项中 240 通过、7 项因本机缺 Linux 原生依赖跳过，0 失败；三脚本 `bash -n`、`check` 门禁与 `git diff --check` 通过。`ufw prepend`、真实多链 nft 与 `sudo ss` 仍未在真实 Linux 服务器实测，不替代整机验收。
+
+
+## 2026-12-07 密钥等级、算法与会话证据（DEV-014）
+
+- 三脚本共用文本一致的有界读取、公钥/证书解析、认证来源、版本、运行实例、结构化 journal 和会话组合实现。生产检查器不调用 `ssh-keygen`，不执行 `AuthorizedKeysCommand`/`AuthorizedPrincipalsCommand`；授权命令只作为覆盖缺口记录。
+- `AuthorizedKeysFile` 默认双文件、自定义路径及版本适用的 glob 均按目标用户展开。除 StrictModes 属主/写位外，还模拟目标用户 DAC 的目录穿越与文件读取。`command=`、`restrict`、`no-pty`、过期、撤销、仅 CA 或无法解析的条目不能冒充无限制管理候选；每条密钥等级与当前可用状态分别保存。
+- `sshd -T -C` 统一返回小写指令名到 `list[str]` 的映射，保留多行值。只读白名单允许结构化 journal，并按原顺序逐项校验、重放最多 64 个安全 `-o`，拒绝 `-E`、授权命令、HostKey 加载及非查询参数。运行态推导 RSA-SHA2 必须绑定当前启动、会话进程、账户、对端地址与端口及密钥指纹，并满足启动参数可重放（监听者重写后的 `sshd: <argv> [listener] ...` 标题可还原）且**连接进程出生时**生效的已确认成功加载代次晚于全部配置文件的未漂移判据；出生之后的 reload、配置修改和认证时间不能反向证明旧连接策略，未确认成功的 reload 记 `UNKNOWN`。
+- `AuthenticationMethods` 的逗号表示连续因素、空格表示备选链。只有显式且全部因素均为 `publickey` 的链可作为合规无密码目标；双公钥须证明使用不同密钥。stage2 保留当前合规组合，检测主配置缺少候选 Include、主配置或词典序更早 drop-in 的首胜冲突，以及候选之前或之后任意来源的 Match 覆盖；手工候选命令先 `sshd -t` 和逐来源（当前会话、`--allow` 代表地址、tailnet）用户/root 的 `sshd -T -C`，成功后才对 `MainPID` 等于本次监听进程的服务单元 reload，失败或绑定不上不 reload 并按 undo 撤回。`3-confirm` 允许 PASS/WARN 继续，FAIL 或必需项 UNKNOWN 阻断，且只核对当前会话所属的同一 sshd 实例。
+- 密钥与算法按 `FAIL → 必需 UNKNOWN → WARN → PASS` 汇总；`WARN` 可完成，硬失败和必要证据缺失不可完成。默认 `RequiredRSASize=1024` 本身不构成失败；提高阈值前同时核查用户、host-based 和服务器 RSA HostKey。PQ KEX、AEAD 与签名策略分别展示，不将 RSA 密钥位数误当作会话 KEX 证据。
+- stage1 备份新增 `/etc/ssh/ssh_host_*` 公私钥与证书（或缺省记录），恢复程序逐项还原；旧备份缺该状态时须重做。`reboot_facts` 同时纳入已生效且实际存在的 HostKey、HostCertificate、认证文件、CA 与 RevokedKeys 路径。可读 KRL 的修改时间也参与复验，静态撤销状态保持 UNKNOWN。真实主机轮换仍须人工 `sshd -t/-T`、保留需兼容的旧密钥、带外核对指纹并建立全新连接。
+- 本地回归证明桩件逻辑与只读契约，不替代 Ubuntu 20.04/22.04/24.04、Debian 11/12/13 的真实版本矩阵、外部连接与冷启动验收。上传器路径与 SHA-256 流程使用本地假命令测试，未因此执行真实上传。

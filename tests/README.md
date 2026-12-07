@@ -1,5 +1,15 @@
 # tests/ —— 三个只读指导脚本的回归测试
 
+## DEV-014 密钥、算法、会话与上传器回归（2026-12-08）
+
+`test-crypto-key-strength.py` 与 `test-review-097-103-followups.py` 覆盖纯 Python 公钥/证书解析、RSA 指数与模数、SK/ML-DSA 名称、认证来源与 DAC/StrictModes、撤销/KRL、主机密钥与证书指纹配对、代理/孤立证书/缺盘覆盖判定、算法分级、结构化日志（含 DEBUG3 裸键与 `-cert-v01@openssh.com` 签名）、运行态未漂移（含 MFA 首因素时间与自定义 `-f` Include 树）、多因素和 RSA-SHA2（含 RSA CA 签发非 RSA 证书）证据，以及三脚本共享代码的文本/AST 一致性。集成用例还覆盖生效来源（系统自定义路径保护与 `AuthorizedKeysFile none`）、双公钥模板保留、前置 drop-in/Match 抢占阻断、同实例 `-f`/`-o` 用户与 root 候选语义校验先于 reload、主机密钥备份门槛和扩展重启路径。
+
+`test-review-098-103-round2.py` 覆盖 CHK-073 复核重开项：连接进程早于重载而认证晚于重载（700/705/707/710 反例）不得判未漂移、出生前已确认成功的重载可判未漂移、未确认成功的重载保持 UNKNOWN、`Server listening` 纳入 journal 过滤；常规监听者标题 `sshd: <argv> [listener] N of A-B startups` 还原 argv 且三脚本仍采集有效策略、含空白参数不可重放；stage2 主配置缺少 Include、候选之前/之后及其他 drop-in 的 Match 覆盖、逐来源（会话、`--allow`、tailnet）用户/root 候选核对（含 8.2 旧名 `challengeresponseauthentication`）、reload 目标须 `MainPID` 等于监听进程、3-confirm 提示与 PASS/WARN/UNKNOWN 语义一致；只配置公开 `.pub` 的 HostKey 在无 agent 时覆盖不完整；stage1 系统共享公钥文件不生成 chown/chmod，以及 `publickey,publickey` 的双私钥客户端指引。
+
+`test-review-104-108.py` 覆盖 RSA-2048 主机密钥的过渡告警及证据缺失、按参数顺序重放多个安全 `-o`、存活与已退出的认证子进程、PID 复用、不同启动周期及两种启动 ID 格式。还核对 KRL 参与冷启动时间证据但撤销结果保持未知、公钥选项引号内的 `#`、多因素日志提示和大小写归一化前的版本能力观察。
+
+`test-upload-scripts.py` 用本地命令桩件覆盖两个上传器的 `--help`、离线 `--dry-run`、非法 `REMOTE_DIR`、本地 `sha256sum`/`shasum -a 256` 回退、单次远端合并核验、工具/SSH/SCP 失败、空或畸形摘要、摘要不一致及缺失 `--help`。上传器属于 Git 忽略的本机工作包；缺失时这些用例明确跳过，不计为通过。真实上传与三阶段真机/冷启动验收不在本地桩件范围内。
+
 ## BUG-063/064 未知拒绝与 tailnet 完整放行（2026-11-12）
 
 `test-review-063-064.py` 新增10项：前置应用名/目的地址/来源端口拒绝不得被跳过；未知IPv6拒绝不能认证tailnet；已知不相关端口、UDP、OUT不误报；tailnet缺哪一族、来源受限、错误接口、放行在拒绝之后均不通过；正常双族完整接口放行以及受限规则后补完整放行仍可通过。完整stage0/stage2入口覆盖失败退出2与正常退出0；独立固定种子模型生成2000个带地址族/接口/来源/判决的规则表，按首条匹配核对每个pass仍保留tailnet且拒绝公网。
@@ -44,7 +54,7 @@ python3 tests/run-tests.py
 
 - **脚本完整性**：三个脚本 `bash -n` 通过；heredoc 内嵌边界唯一且完整。
 - **只读保证**：命令白名单按实际参数形式断言（`nft -j list` 仍检查完整动词、`sshd` 仅 `-t/-T`、`ufw` 仅 `status`、`systemctl` 仅查询子命令），并实测一遍完整探测流程，断言所有被执行命令都未越过白名单；源码级扫描禁止 `shell=True`/`os.system`/可写 systemctl 子命令。
-- **解析**：`SSH_CONNECTION`（含非法值报错）、journal 四元组公钥证据匹配、`ss -tlnpH` 的 sshd 归属与 `(Stream)` 后缀、socket `Listen` 解析、账户/公钥权限、nft `-j` 单元素集合折叠。
+- **解析**：`SSH_CONNECTION`（含非法值报错）、journal 用户/对端地址与端口/进程链公钥证据匹配（本地端点取自 `SSH_CONNECTION`）、`ss -tlnpH` 的 sshd 归属与 `(Stream)` 后缀、socket `Listen` 解析、账户/公钥权限、nft `-j` 单元素集合折叠。
 - **白名单判定**：nft 通过 / 无来源限制 / 缺默认拒绝 / 来源超出声明 / ufw 变体 五条路径。
 - **stage1 步骤**：初始态与门槛（`1-backup`、`0-rescue`、`4-verify-new`）、监听但未持久化（warn）、新端口公钥会话满足硬门槛、**密码会话不满足硬门槛**、`--old-port none`。
 - **混合白名单**：Tailscale + 云内网 + 指定公网（IPv4/IPv6）可完成最终确认与重启复验；缺失声明来源/接口、拒绝前置、额外公网来源、缺默认拒绝不能通过；覆盖 UFW 等效路径、续跑参数和真实 nft prefix JSON。stage0 同步验证全部声明来源。

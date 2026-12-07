@@ -224,7 +224,7 @@ class TestBug069Position(unittest.TestCase):
 
     def test_boot_id_is_collected(self):
         system = self.system()
-        system.reads = {"/proc/sys/kernel/random/boot_id": "0a1b2c3d-1111-2222-3333-444455556666\n", **system.reads}
+        system.set_read("/proc/sys/kernel/random/boot_id", "0a1b2c3d-1111-2222-3333-444455556666\n")
         facts = g.STAGE0.collect(system, g.STAGE0.parse_args([]))
         self.assertEqual(facts["reboot"]["boot_id"], "0a1b2c3d-1111-2222-3333-444455556666")
 

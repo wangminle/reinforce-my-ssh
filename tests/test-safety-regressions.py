@@ -75,7 +75,7 @@ class TestSafetyRegressions(unittest.TestCase):
                 auth=auth, allowlist_rules=g.ALLOW_RULES)
             self.assertNotEqual(steps["2-auth"]["status"], "done")
             self.assertNotEqual(steps["3-confirm"]["status"], "done")
-            self.assertIn("PubkeyAuthentication yes", steps["2-auth"]["do"])
+            self.assertIn("PubkeyAuthentication yes", "\n".join(steps["2-auth"]["do"]))
 
     def test_stage0_disabled_pubkey_is_not_verified(self):
         for value in ("no", None):
@@ -91,7 +91,7 @@ class TestSafetyRegressions(unittest.TestCase):
             report = json.loads(output)
             statuses = {item["item"]: item["status"] for item in report["assessment"]}
             self.assertNotEqual(statuses["公钥认证可用"], "pass", value)
-            self.assertEqual(report["position"], "stage1-done", value)
+            self.assertEqual(report["position"], "stage1-progress", value)
             self.assertEqual(code, 2, value)
 
     def test_declared_goals_unmet_exit_2_without_goals_exit_0(self):
@@ -132,6 +132,8 @@ class TestSafetyRegressions(unittest.TestCase):
         system, options, ctx, _ = g.TestStage2Steps().build(
             session_port=62207, listeners=[62207], backup=True, auth=g.HARDENED_AUTH)
         ctx["account"]["permissions_safe"] = False
+        ctx["account"]["keys"]["candidates_verified"] = 0
+        ctx["account"]["keys"]["ca_paths"] = 0
         steps = {x["id"]: x for x in g.STAGE2.build_steps(system, options, ctx)}
         self.assertEqual(steps["0-preconditions"]["status"], "blocked")
 
@@ -275,7 +277,16 @@ class TestSafetyRegressions(unittest.TestCase):
             bindir.mkdir()
             programs = {
                 "sudo": '#!/bin/sh\nexec "$@"\n',
-                "cp": '#!/usr/bin/env python3\nimport sys,pathlib\np=pathlib.Path(sys.argv[-1])\nif sys.argv[-2].endswith(".d"): p.mkdir()\nelse: p.write_text("fixture")\n',
+                "cp": ('#!/usr/bin/env python3\n'
+                       'import sys\n'
+                       'from pathlib import Path\n'
+                       'source, target = map(Path, sys.argv[-2:])\n'
+                       'if target.is_dir():\n'
+                       '    target = target / source.name\n'
+                       'if source.is_dir():\n'
+                       '    target.mkdir()\n'
+                       'else:\n'
+                       '    target.write_text("fixture")\n'),
                 "nft": '#!/bin/sh\n[ "${FAIL_NFT:-0}" = 0 ] || exit 7\nprintf "table inet fixture {}\\n"\n',
                 "ufw": '#!/bin/sh\nprintf "Status: inactive\\n"\n',
                 "systemctl": '#!/bin/sh\ncase "$1" in show) if [ "$3" = -p ]; then echo loaded; else echo ActiveState=active; fi;; is-active) echo active;; is-enabled) echo enabled;; esac\n',

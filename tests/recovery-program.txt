@@ -112,6 +112,7 @@ for name in ("backup-complete", "sshd_config", "units.txt", "ssh.socket.active",
 require((backup / "backup-complete").read_text().strip() == "complete", "备份未成功完成")
 for name, _, _ in domains:
     require((backup / name).is_dir() or (backup / (name + ".absent")).is_file(), "备份缺少目录状态：" + name)
+require((backup / "ssh-host-keys").is_dir() or (backup / "ssh-host-keys.absent").is_file(), "备份缺少主机密钥状态")
 require((backup / "nftables.conf").exists() or (backup / "nftables.conf.absent").is_file(), "备份缺少 nftables.conf 状态")
 require((backup / "ssh-allowlist.service").is_file() or (backup / "ssh-allowlist.service.absent").is_file(), "缺少实际加载器备份")
 loader_active = (backup / "ssh-allowlist.active").read_text().strip()
@@ -181,6 +182,11 @@ if snapshot is not None:
 # 写入恢复文件前预检，daemon-reload 后再次检查保护条件。
 ssh_preflight(socket_state == "active")
 copy_file(backup / "sshd_config", target("/etc/ssh/sshd_config"))
+host_backup = backup / "ssh-host-keys"
+if host_backup.is_dir():
+    for saved_key in host_backup.iterdir():
+        require(saved_key.name.startswith("ssh_host_") and saved_key.is_file(), "主机密钥备份含未知条目，停止恢复")
+        copy_file(saved_key, target("/etc/ssh/" + saved_key.name))
 for name, destination, introduced in domains:
     saved = backup / name
     destination = target(destination)

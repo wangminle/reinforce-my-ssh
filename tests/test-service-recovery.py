@@ -149,7 +149,7 @@ class TestServiceRecovery(unittest.TestCase):
                 for name in ("sshd_config.d.absent", "ssh.socket.d.absent", "nftables.d.absent",
                              "ufw.absent", "nftables.conf.absent", "nft-ruleset.nft.unavailable",
                              "ufw-status.txt.unavailable", "ssh-allowlist.service.absent",
-                             "ssh-allowlist.service.d.absent"):
+                             "ssh-allowlist.service.d.absent", "ssh-host-keys.absent"):
                     (backup / name).touch()
                 body = module.recovery_commands(str(backup))[1].split("<<'SSH_RECOVERY_PY'\n", 1)[1].rsplit("SSH_RECOVERY_PY", 1)[0]
                 body = body.replace('ROOT = Path("/")', "ROOT = Path(" + repr(str(Path(tmp) / "system")) + ")")
@@ -235,7 +235,7 @@ fi
                     (backup / name).write_text(text)
                 for name in ("sshd_config.d.absent", "ssh.socket.d.absent", "nftables.d.absent",
                              "ufw.absent", "nftables.conf.absent", "nft-ruleset.nft.unavailable",
-                             "ufw-status.txt.unavailable", "ssh-allowlist.service.d.absent"):
+                             "ufw-status.txt.unavailable", "ssh-allowlist.service.d.absent", "ssh-host-keys.absent"):
                     (backup / name).touch()
                 persistent = [root / "system/etc/systemd/system" / (target + ".wants/ssh-allowlist.service")
                               for target in ("multi-user.target", "sysinit.target")]
@@ -276,7 +276,7 @@ fi
                             "ssh-allowlist.service": unit}.items():
                             (backup / name).write_text(text)
                         for name in ("sshd_config.d.absent", "ssh.socket.d.absent", "nftables.d.absent", "ufw.absent",
-                            "nftables.conf.absent", "nft-ruleset.nft.unavailable", "ufw-status.txt.unavailable", "ssh-allowlist.service.d.absent"):
+                            "nftables.conf.absent", "nft-ruleset.nft.unavailable", "ufw-status.txt.unavailable", "ssh-allowlist.service.d.absent", "ssh-host-keys.absent"):
                             (backup / name).touch()
                         system = root / "etc/systemd/system"
                         system.mkdir(parents=True)
